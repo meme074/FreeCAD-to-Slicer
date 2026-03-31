@@ -1,0 +1,65 @@
+import FreeCAD
+import FreeCADGui
+import Import
+import subprocess
+import tempfile
+import os
+import threading
+
+# Percorso eseguibile di BambuStudio
+BAMBU_STUDIO_PATH = "/home/meme/app/BambuStudio.AppImage"
+
+def launch_and_clean(temp_file):
+    """Funzione eseguita in background per aspettare la chiusura e pulire il file."""
+    try:
+        # Popen avvia il processo. wait() mette in pausa SOLO questo thread, non FreeCAD.
+        process = subprocess.Popen([BAMBU_STUDIO_PATH, temp_file])
+        process.wait() 
+        
+        # Quando BambuStudio viene chiuso, il codice riprende da qui
+        if os.path.exists(temp_file):
+            os.remove(temp_file)
+            FreeCAD.Console.PrintMessage(f"File temporaneo rimosso con successo: {temp_file}\n")
+    except Exception as e:
+        FreeCAD.Console.PrintError(f"Errore durante l'esecuzione o la pulizia: {e}\n")
+
+def export_and_open_in_bambu():
+    # Recupera gli oggetti attualmente selezionati nell'albero
+    selection = FreeCADGui.Selection.getSelection()
+
+    if not selection:
+        FreeCAD.Console.PrintError("Nessun oggetto selezionato. Seleziona almeno un corpo prima di eseguire la macro.\n")
+        try:
+            from PySide import QtGui
+            QtGui.QMessageBox.warning(None, "Attenzione", "Seleziona almeno un corpo da esportare.")
+        except ImportError:
+            from PySide2 import QtWidgets
+            QtWidgets.QMessageBox.warning(None, "Attenzione", "Seleziona almeno un corpo da esportare.")
+        return
+
+    # Recupera il nome del documento attivo
+    doc = FreeCAD.ActiveDocument
+    if doc:
+        project_name = doc.Label.replace(" ", "_")
+    else:
+        project_name = "Progetto_Senza_Nome"
+
+    # Genera il percorso per il file temporaneo
+    temp_dir = tempfile.gettempdir()
+    temp_file = os.path.join(temp_dir, f"{project_name}.step")
+
+    # Esporta la selezione in STEP per mantenere i nomi e la geometria perfetta
+    try:
+        Import.export(selection, temp_file)
+        FreeCAD.Console.PrintMessage(f"File esportato con successo: {temp_file}\n")
+    except Exception as e:
+        FreeCAD.Console.PrintError(f"Errore durante l'esportazione: {e}\n")
+        return
+
+    # Avvia BambuStudio in un thread separato per consentire la pulizia successiva
+    FreeCAD.Console.PrintMessage("Apertura di BambuStudio in corso...\n")
+    cleanup_thread = threading.Thread(target=launch_and_clean, args=(temp_file,))
+    cleanup_thread.start()
+
+if __name__ == "__main__":
+    export_and_open_in_bambu()
